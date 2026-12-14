@@ -54,6 +54,24 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#
 #next{position:absolute;left:640px;top:330px;width:110px;color:#fff3e8;font-size:24px;font-weight:bold;letter-spacing:1px;text-shadow:0 1px 1px rgba(90,25,0,.6);}
 #hint{position:absolute;left:640px;top:362px;width:110px;color:rgba(255,240,225,.7);font-size:14px;letter-spacing:2px;}
 
+/* nachtstand */
+#face,.up,.dn,.half,#next,#hint,#led{-webkit-transition:all 1.5s;transition:all 1.5s;}
+body.night #face{background:#000;box-shadow:none;}
+body.night #glare{display:none;}
+body.night .up,body.night .dn{background:#060606;}
+body.night .tile:before{background:#0b0b0b;}
+body.night .half{color:#4a4a4a;}
+body.night.lvl2 .half{color:#2e2e2e;}
+body.night.lvl3 .half{color:#1c1c1c;}
+body.night #next{color:#3a3a3a;text-shadow:none;}
+body.night.lvl3 #next{color:#1c1c1c;}
+body.night #hint{color:#222;}
+body.night #led{background:#200;}
+body.night #led.on{background:#5a0f05;box-shadow:none;}
+body.night.lvl3 #led.on{background:#2a0602;}
+.opt input[type=time]{font-size:22px;background:#111;color:#fff;border:0;border-radius:8px;padding:6px 8px;width:120px;}
+.lvl{display:inline-block;padding:10px 16px;border-radius:8px;background:#111;color:#999;margin-right:6px;font-size:17px;line-height:22px;cursor:pointer;}
+.lvl.on{background:#e35a10;color:#fff;}
 #dim{position:fixed;left:0;top:0;right:0;bottom:0;background:#000;opacity:0;pointer-events:none;
   -webkit-transition:opacity 2s;transition:opacity 2s;}
 
@@ -126,7 +144,11 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#
     <h2>Wekkers</h2>
     <div id="list"></div>
     <button class="wide" id="addBtn">+ Nieuwe wekker</button>
-    <div class="opt">Nachtdimmen (23:00 – 07:00)<button class="sbtn" id="dimBtn">Aan</button></div>
+    <div class="opt">Nachtstand<button class="sbtn" id="dimBtn">Aan</button>
+      <div>Van <input type="time" id="dimFrom"> tot <input type="time" id="dimTo"></div>
+      <div>Hoe donker: <span class="lvl" data-l="1">Donker</span><span class="lvl" data-l="2">Donkerder</span><span class="lvl" data-l="3">Bijna zwart</span></div>
+      <button class="sbtn" id="dimPreview" style="float:none;margin:8px 0 0 0">Bekijk 5 seconden</button>
+    </div>
     <button class="wide" id="testBtn">Test geluid (3 sec)</button>
     <button class="wide main" id="closeBtn">Klaar</button>
   </div>
@@ -139,7 +161,8 @@ var MONTHS=['JAN','FEB','MRT','APR','MEI','JUN','JUL','AUG','SEP','OKT','NOV','D
 var DAYSHORT=['Zo','Ma','Di','Wo','Do','Vr','Za'];
 var ORDER=[1,2,3,4,5,6,0];
 var started=false, ringing=false, ringTimer=null, settingsOpen=false, lastMinute=-1;
-var state={alarms:[],dim:true,snooze:null};
+var state={alarms:[],dim:true,dimFrom:'22:00',dimTo:'07:00',dimLevel:2,snooze:null};
+var preview=false;
 
 function $(id){return document.getElementById(id);}
 function pad(n){return n<10?'0'+n:''+n;}
@@ -180,10 +203,10 @@ on(window,'resize',fit); on(window,'orientationchange',function(){setTimeout(fit
 
 /* ---------- storage ---------- */
 function load(){
-  try{var s=localStorage.getItem('flipklok');if(s){var o=JSON.parse(s);state.alarms=o.alarms||[];state.dim=o.dim!==false;}}catch(e){}
+  try{var s=localStorage.getItem('flipklok');if(s){var o=JSON.parse(s);state.alarms=o.alarms||[];state.dim=o.dim!==false;if(o.dimFrom)state.dimFrom=o.dimFrom;if(o.dimTo)state.dimTo=o.dimTo;if(o.dimLevel)state.dimLevel=o.dimLevel;}}catch(e){}
 }
 function save(){
-  try{localStorage.setItem('flipklok',JSON.stringify({alarms:state.alarms,dim:state.dim}));}catch(e){}
+  try{localStorage.setItem('flipklok',JSON.stringify({alarms:state.alarms,dim:state.dim,dimFrom:state.dimFrom,dimTo:state.dimTo,dimLevel:state.dimLevel}));}catch(e){}
   updateIndicator();
 }
 function anyDay(a){for(var i=0;i<7;i++){if(a.days[i])return true;}return false;}
@@ -270,9 +293,17 @@ function stopRing(){
 on($('stopBtn'),'click',function(){state.snooze=null;stopRing();});
 on($('snoozeBtn'),'click',function(){state.snooze=Date.now()+9*60000;stopRing();});
 
+function toMin(t){var p=String(t).split(':');return (parseInt(p[0],10)||0)*60+(parseInt(p[1],10)||0);}
+function isNight(d){
+  var m=d.getHours()*60+d.getMinutes(),a=toMin(state.dimFrom),b=toMin(state.dimTo);
+  if(a===b)return false;
+  return a<b?(m>=a&&m<b):(m>=a||m<b);
+}
 function updateDim(d){
-  var h=d.getHours(),night=h>=23||h<7;
-  $('dim').style.opacity=(state.dim&&night&&!ringing&&!settingsOpen)?'0.6':'0';
+  var night=preview||(state.dim&&isNight(d)&&!ringing&&!settingsOpen);
+  document.body.className=night?('night lvl'+state.dimLevel):'';
+  var op=[0,0,0.25,0.45][state.dimLevel]||0;
+  $('dim').style.opacity=night?String(op):'0';
 }
 
 /* ---------- clock ---------- */
@@ -295,6 +326,9 @@ function render(){
   for(var i=0;i<state.alarms.length;i++){list.appendChild(buildRow(state.alarms[i]));}
   $('dimBtn').innerHTML=state.dim?'Aan':'Uit';
   $('dimBtn').className='sbtn'+(state.dim?' on':'');
+  $('dimFrom').value=state.dimFrom; $('dimTo').value=state.dimTo;
+  var ls=document.querySelectorAll('.lvl');
+  for(var i=0;i<ls.length;i++){ls[i].className='lvl'+(parseInt(ls[i].getAttribute('data-l'),10)===state.dimLevel?' on':'');}
 }
 function buildRow(a){
   var row=document.createElement('div'); row.className='alarm'+(a.on?'':' off');
@@ -331,6 +365,17 @@ on($('addBtn'),'click',function(){
   save();render();
 });
 on($('dimBtn'),'click',function(){state.dim=!state.dim;save();render();});
+function setFrom(){if($('dimFrom').value){state.dimFrom=$('dimFrom').value;save();}}
+function setTo(){if($('dimTo').value){state.dimTo=$('dimTo').value;save();}}
+on($('dimFrom'),'change',setFrom);on($('dimFrom'),'blur',setFrom);
+on($('dimTo'),'change',setTo);on($('dimTo'),'blur',setTo);
+(function(){var ls=document.querySelectorAll('.lvl');for(var i=0;i<ls.length;i++){(function(el){
+  on(el,'click',function(){state.dimLevel=parseInt(el.getAttribute('data-l'),10);save();render();});
+})(ls[i]);}})();
+on($('dimPreview'),'click',function(){
+  closeSettings(); preview=true; updateDim(new Date());
+  setTimeout(function(){preview=false;updateDim(new Date());},5000);
+});
 on($('testBtn'),'click',function(){
   try{audio.currentTime=0;audio.play();}catch(e){}
   setTimeout(function(){if(!ringing){audio.pause();try{audio.currentTime=0;}catch(e){}}},3000);
